@@ -1,0 +1,16 @@
+{
+  "dependencies": {},
+  "description": "HonestPool v2 \u2014 The Pool That Can't Steal. LOCAL SIMULATION ONLY: no chain, wallet, or funds. Policy-enforced miner/family/fee split, ghost-share omission proof, self-auditing payout math, reward attestation, dust-carry escrow, timelocked family-veto rotation, offline-verifiable receipts.",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "src/index.js",
+  "name": "honestpool-simulation",
+  "private": true,
+  "scripts": {
+    "build-ui": "node scripts/build-ui.js",
+    "demo": "node scripts/demo.js",
+    "test": "node --test test/*.test.js"
+  },
+  "version": "0.2.0"
+}

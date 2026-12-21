@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HonestPool — The Pool That Can't Steal (Simulation)</title>
+<style>
+  :root{--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef4;--mut:#93a5b5;
+        --miner:#38bdf8;--family:#f472b6;--fee:#fbbf24;--ok:#34d399;--bad:#f87171}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);
+    font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  header{padding:20px 16px 8px;max-width:1060px;margin:auto}
+  h1{margin:0;font-size:28px} .tag{color:var(--mut);margin:4px 0 12px}
+  .sim{background:#3a2b07;border:1px solid var(--fee);color:#fde68a;border-radius:10px;
+    padding:10px 14px;font-weight:600}
+  main{max-width:1060px;margin:auto;padding:12px 16px 40px;display:grid;gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h2{margin:0 0 10px;font-size:17px} .mut{color:var(--mut);font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}
+  th{color:var(--mut);font-weight:600} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+  .bar{display:flex;height:26px;border-radius:8px;overflow:hidden;margin:8px 0;font-size:12px;font-weight:700;color:#0b0f14}
+  .bar div{display:flex;align-items:center;justify-content:center;min-width:0;white-space:nowrap;overflow:hidden}
+  button{background:#1b2837;color:var(--txt);border:1px solid var(--line);border-radius:9px;
+    padding:9px 13px;cursor:pointer;font:600 14px system-ui} button:hover{border-color:var(--miner)}
+  button.atk{border-color:#5b2b2b} button.atk:hover{border-color:var(--bad)}
+  button.go{background:#0e3a2a;border-color:#14532d}
+  .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:12px;
+    overflow:auto;font-size:12px;max-height:300px;white-space:pre-wrap;word-break:break-word}
+  textarea{width:100%;min-height:130px;background:#0a0e13;color:var(--txt);
+    border:1px solid var(--line);border-radius:10px;padding:10px;font:12px ui-monospace,monospace}
+  .ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}
+  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:700}
+  .pill.on{background:#0e3a2a;color:var(--ok)} .pill.off{background:#3a2b07;color:var(--fee)}
+  footer{max-width:1060px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>⛏️ HonestPool — The Pool That Can't Steal</h1>
+  <p class="tag">Payouts split by proof, not by trust. Miner / family / fee percentages are fixed
+  in a miner-signed policy — the operator cannot redirect, skim, or raise the fee.</p>
+  <div class="sim">⚠️ LOCAL SIMULATION — no real chain, wallet, or funds. This page runs the same
+  policy engine as the Node tests, in your browser. Real enforcement needs the Parano1d ABI3
+  spike (Jan 1–3); if a skim cannot be made to fail on mainnet by Jan 4, the entry is cut.</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Miner dashboard — shares → expected → received</h2>
+    <div id="splitbar"></div>
+    <table><thead><tr><th>Miner</th><th class="n">Shares (window)</th><th>Policy split</th>
+      <th class="n">Miner wallet</th><th class="n">Family wallet</th><th>Heartbeat</th></tr></thead>
+      <tbody id="miners"></tbody></table>
+    <p class="mut">Pool fee wallet: <b id="fee-bal">0</b> units · Round: <b id="round">0</b> ·
+      Simulated clock: <b id="clock">0s</b> · Units are simulation smallest-units, not coins.</p>
+    <div class="row">
+      <button class="go" id="btn-payout">▶ Run payout round (100,000 units)</button>
+      <button id="btn-shares">+ Add shares (Rahim ×30, Mina ×20)</button>
+    </div>
+    <pre id="payout-log">No payout yet. Run a round — watch the split follow the policy, not the operator.</pre>
+  </section>
+
+  <section class="card">
+    <h2>🔴 Operator attacks — try to steal (all must fail, with signed receipts)</h2>
+    <p class="mut">You are now the dishonest pool operator, using the operator key against Rahim's policy.</p>
+    <div class="row">
+      <button class="atk" id="btn-redirect">Redirect family share to me</button>
+      <button class="atk" id="btn-fee">Raise fee 10% → 90%</button>
+      <button class="atk" id="btn-skim">Skim 5,000 units</button>
+      <button class="atk" id="btn-replay">Replay last round</button>
+      <button class="atk" id="btn-double">Double-pay last receipt</button>
+      <button class="atk" id="btn-rotate">Rotate policy: cut family to 0%</button>
+      <button class="atk" id="btn-underreport">Under-report block reward 100k → 10k</button>
+    </div>
+    <pre id="attack-log">No attack attempted yet.</pre>
+  </section>
+
+  <section class="card">
+    <h2>👻 Ghost-share proof — steal by silence, caught offline</h2>
+    <p class="mut">The classic pool theft is not changing the split — it is <b>silently dropping a
+    miner's shares</b> before accounting, or deleting a payout receipt. Watchdogs can only
+    suspect. Here every miner-signed share returns a signed, numbered <b>share-ack</b>, every payout
+    receipt is hash-chained to the previous one and commits to a Merkle root of the acked shares
+    <b>and a manifest root of (miner, difficulty) weights</b> it paid on — so present-but-unpaid
+    shares and shaved gross also fail offline recomputation (<b>verifyPayoutMath</b>). The reward
+    itself is bound to a block reference by attestation, dust from tiny rounds is carried in
+    escrow until family/fee entitlements mature, and cutting the family needs a family co-sign
+    plus a timelock they can veto. (Sandbox simulation; ack proves acceptance,
+    not proof-of-work validity.)</p>
+    <div class="row">
+      <button class="atk" id="btn-omit">👻 Operator silently drops an acked share</button>
+      <button class="atk" id="btn-delete-receipt">🗑️ Operator deletes a payout receipt</button>
+    </div>
+    <pre id="ghost-log">No ghost-share attempt yet. Run payout rounds first for the deletion test.</pre>
+  </section>
+
+  <section class="card">
+    <h2>💗 Family protection — heartbeat reroute</h2>
+    <p class="mut">If Rahim's miner heartbeat is silent past the policy grace (60s simulated),
+    his 70% portion reroutes to the family wallet automatically. The operator has no switch for
+    this — only the clock and the miner-signed policy. Family 20% and fee 10% never change.</p>
+    <div class="row">
+      <button id="btn-reroute">⏩ Advance clock +61s (miner silent)</button>
+      <button id="btn-heartbeat">💓 Rahim heartbeat (miner-signed)</button>
+    </div>
+    <pre id="hb-log">Heartbeat status: normal.</pre>
+  </section>
+
+  <section class="card">
+    <h2>🧾 Offline receipt verifier</h2>
+    <p class="mut">Paste any receipt (payout or rejection). Verification needs only the receipt and
+    the verification material — in production a public key / ABI3 proof; in this simulation the
+    labelled HMAC simulation key. Tamper with one number and watch it fail.</p>
+    <textarea id="receipt-box" placeholder="Receipt JSON appears here after a payout or attack…"></textarea>
+    <div class="row">
+      <button class="go" id="btn-verify">Verify offline</button>
+      <button class="atk" id="btn-tamper">Tamper: zero the family share</button>
+    </div>
+    <pre id="verify-log">Nothing verified yet.</pre>
+  </section>
+</main>
+<footer>HonestPool prototype · Rivals watch pools; HonestPool moves the money by policy.
+Watchdogs report theft after it happens — here the theft is invalid before it happens.
+Simulation only: see README for simulated-vs-real and the Jan kill gate.</footer>
+
+<script>
+/*__HONESTPOOL_CORE__*/
+</script>
+<script>
+'use strict';
+const ENGINE = 'sim-engine-key', OPERATOR = 'sim-operator-key', CHAIN = 'sim-chain-key';
+const signedShare = (minerId, difficulty, shareNonce, key) => ({ minerId, difficulty, shareNonce, now,
+  minerSignature: signShareClaim({ minerId, difficulty, shareNonce }, key) });
+let now = 1000, round = 0, lastReceipt = null;
+const pool = new HonestPool({ engineSimKey: ENGINE, operatorSimKey: OPERATOR, windowShares: 1000,
+  chainSimKey: CHAIN, requireRewardAttestation: true });
+const miners = [
+  { id: 'miner-rahim', name: 'Rahim', key: 'sim-rahim-key', bps: { miner: 7000, family: 2000, fee: 1000 } },
+  { id: 'miner-mina',  name: 'Mina',  key: 'sim-mina-key',  bps: { miner: 6000, family: 3500, fee: 500 } },
+];
+for (const m of miners) {
+  pool.registerMiner(createPolicy({
+    minerId: m.id, minerPayee: m.id + '-wallet', familyPayee: m.id + '-family-wallet',
+    feePayee: 'pool-fee-wallet', splitBps: m.bps,
+    heartbeat: { graceMs: 60000, rerouteTo: 'family' }, rotationDelayMs: 10000,
+    createdAt: now, nonce: 'demo-' + m.id,
+  }, m.key), m.key, now, { familySimKey: 'sim-family-key-' + m.id });
+}
+let shareNonce = 0;
+function addShares() {
+  for (let i = 0; i < 30; i++)
+    pool.submitShare(signedShare('miner-rahim', 1, 'ui-' + (shareNonce++), 'sim-rahim-key'));
+  for (let i = 0; i < 20; i++)
+    pool.submitShare(signedShare('miner-mina', 1, 'ui-' + (shareNonce++), 'sim-mina-key'));
+  render();
+}
+const fmt = (n) => n.toLocaleString('en-US');
+function render() {
+  const w = pool.ledger.weights();
+  document.getElementById('miners').innerHTML = miners.map(m => {
+    const st = pool.miners.get(m.id);
+    return '<tr><td>' + m.name + '</td><td class="n">' + fmt(w[m.id] || 0) + '</td>' +
+      '<td>' + (m.bps.miner/100) + '% / ' + (m.bps.family/100) + '% / ' + (m.bps.fee/100) + '%</td>' +
+      '<td class="n">' + fmt(pool.balanceOf(m.id + '-wallet')) + '</td>' +
+      '<td class="n">' + fmt(pool.balanceOf(m.id + '-family-wallet')) + '</td>' +
+      '<td>' + (st.rerouted ? '<span class="pill off">REROUTED → FAMILY</span>'
+                             : '<span class="pill on">ALIVE</span>') + '</td></tr>';
+  }).join('');
+  document.getElementById('fee-bal').textContent = fmt(pool.balanceOf('pool-fee-wallet'));
+  document.getElementById('round').textContent = round;
+  document.getElementById('clock').textContent = Math.round((now - 1000) / 1000) + 's';
+  const b = miners[0].bps;
+  document.getElementById('splitbar').innerHTML =
+    '<div class="mut">Rahim policy split (locked at setup, miner-signed):</div><div class="bar">' +
+    '<div style="background:var(--miner);width:' + b.miner/100 + '%">Miner ' + b.miner/100 + '%</div>' +
+    '<div style="background:var(--family);width:' + b.family/100 + '%">Family ' + b.family/100 + '%</div>' +
+    '<div style="background:var(--fee);width:' + b.fee/100 + '%">Fee ' + b.fee/100 + '%</div></div>';
+}
+function showReceipt(r) {
+  lastReceipt = r;
+  document.getElementById('receipt-box').value = JSON.stringify(r, null, 2);
+}
+function payout() {
+  round++;
+  const r = pool.distributeRound({ roundId: 'round-' + round, rewardUnits: 100000, now,
+    rewardAttestation: createRewardAttestation(
+      { roundId: 'round-' + round, rewardUnits: 100000, blockRef: 'block-' + round, now }, CHAIN) });
+  const log = document.getElementById('payout-log');
+  if (!r.ok) { log.innerHTML = '<span class="bad">REJECTED: ' + r.code + '</span>'; showReceipt(r.receipt); return; }
+  log.textContent = r.receipts.map(rc =>
+    rc.minerId + ': gross ' + fmt(rc.grossUnits) + ' → miner ' + fmt(rc.parts.miner.units) +
+    ' · family ' + fmt(rc.parts.family.units) + ' · fee ' + fmt(rc.parts.fee.units) +
+    (rc.rerouted ? '  (REROUTED to family)' : '') +
+    '\n  receipt #' + rc.completeness.receiptSeq + ' ' + rc.receiptId.slice(0, 16) +
+    '… manifest root ' + rc.completeness.manifestRoot.slice(0, 12) + '… (' +
+    rc.completeness.ackedSharesInWindow + ' acked shares, block ' + rc.blockRef + ') verify: ' +
+    (verifyReceipt(rc, ENGINE).ok ? 'OK' : 'FAIL') +
+    ' · payout math recomputes: ' +
+    (verifyPayoutMath({ receipt: rc, manifest: r.manifest,
+        policy: pool.miners.get(rc.minerId).policy,
+        grossCarryIns: Object.fromEntries(r.receipts.map(x => [x.minerId, x.grossCarryIn])) },
+      ENGINE).ok ? 'OK' : 'FAIL')).join('\n');
+  showReceipt(r.receipts[0]); render();
+}
+function attack(label, fn) {
+  const before = JSON.stringify([...pool.balances.entries()].sort());
+  const r = fn();
+  const unchanged = before === JSON.stringify([...pool.balances.entries()].sort());
+  document.getElementById('attack-log').innerHTML =
+    label + '\n<span class="bad">✋ REJECTED — ' + r.code + '</span>' +
+    '\nBalances unchanged: ' + (unchanged ? 'YES' : 'NO — BUG') +
+    '\nSigned rejection receipt: ' + r.receipt.receiptId.slice(0, 16) + '… (verify below)';
+  showReceipt(r.receipt); render();
+}
+document.getElementById('btn-payout').onclick = payout;
+document.getElementById('btn-shares').onclick = addShares;
+document.getElementById('btn-redirect').onclick = () => attack('Operator: redirect family share → operator wallet',
+  () => pool.attemptRedirect({ minerId: 'miner-rahim', newFamilyPayee: 'operator-wallet', now }));
+document.getElementById('btn-fee').onclick = () => attack('Operator: raise fee to 90%, signed with OPERATOR key',
+  () => pool.attemptFeeChange({ minerId: 'miner-rahim', newSplitBps: { miner: 1000, family: 0, fee: 9000 },
+    presentedSignature: hmacSha256Hex(OPERATOR, 'honestpool-policy:x'), now }));
+document.getElementById('btn-skim').onclick = () => attack('Operator: skim 5,000 of Rahim\u2019s 100,000 gross into fee',
+  () => pool.attemptSkim({ minerId: 'miner-rahim', grossUnits: 100000,
+    proposedParts: { miner: 65000, family: 20000, fee: 15000 }, now }));
+document.getElementById('btn-replay').onclick = () => attack('Operator: replay round-' + Math.max(round, 1),
+  () => pool.distributeRound({ roundId: 'round-' + Math.max(round, 1), rewardUnits: 100000, now }));
+document.getElementById('btn-double').onclick = () => attack('Operator: double-pay the last receipt',
+  () => pool.attemptDoublePay({ receipt: lastReceipt, now }));
+document.getElementById('btn-rotate').onclick = () => attack('Operator: rotate Rahim policy, family 20% → 0%, no family co-sign',
+  () => pool.rotatePolicy({ minerId: 'miner-rahim', now, newPolicy: createPolicy({
+    minerId: 'miner-rahim', minerPayee: 'miner-rahim-wallet', familyPayee: 'operator-wallet',
+    feePayee: 'pool-fee-wallet', splitBps: { miner: 9000, family: 0, fee: 1000 },
+    heartbeat: { graceMs: 60000, rerouteTo: 'family' }, rotationDelayMs: 10000,
+    createdAt: now, nonce: 'ui-cut-' + now }, 'sim-rahim-key') }));
+document.getElementById('btn-underreport').onclick = () => attack('Operator: claim block paid 10,000 (attestation says 100,000)',
+  () => pool.distributeRound({ roundId: 'under-' + now, rewardUnits: 10000, now,
+    rewardAttestation: createRewardAttestation(
+      { roundId: 'under-' + now, rewardUnits: 100000, blockRef: 'block-under-' + now, now }, CHAIN) }));
+document.getElementById('btn-reroute').onclick = () => {
+  now += 61000;
+  const ev = pool.tick(now);
+  document.getElementById('hb-log').textContent = ev.length
+    ? ev.map(e => '⏰ ' + e.minerId + ' silent ' + Math.round(e.silentForMs/1000) +
+        's > grace → miner portion now routes to ' + e.minerPortionNowRoutesTo +
+        '. Run a payout round to see it.').join('\n')
+    : 'Clock advanced; no reroute triggered.';
+  render();
+};
+document.getElementById('btn-heartbeat').onclick = () => {
+  const r = pool.heartbeat('miner-rahim', 'sim-rahim-key', now);
+  document.getElementById('hb-log').textContent = r.ok
+    ? '💓 Miner-signed heartbeat accepted.' + (r.rerouteCleared ? ' Reroute cleared — next payout normal.' : '')
+    : 'REJECTED: ' + r.code;
+  render();
+};
+document.getElementById('btn-omit').onclick = () => {
+  // Sandbox: demo harness plays operator OUTSIDE the engine, dropping one
+  // acked share from the ledger before paying. The ack + Merkle root catch it.
+  const ghost = new HonestPool({ engineSimKey: ENGINE, operatorSimKey: OPERATOR, windowShares: 1000 });
+  ghost.registerMiner(createPolicy({
+    minerId: 'miner-rahim', minerPayee: 'miner-rahim-wallet',
+    familyPayee: 'miner-rahim-family-wallet', feePayee: 'pool-fee-wallet',
+    splitBps: { miner: 7000, family: 2000, fee: 1000 },
+    heartbeat: { graceMs: 60000, rerouteTo: 'family' }, createdAt: 1000, nonce: 'ghost-ui',
+  }, 'sim-rahim-key'), 'sim-rahim-key', 1000);
+  let dropped = null;
+  for (let i = 0; i < 10; i++) {
+    const a = ghost.submitShare({ minerId: 'miner-rahim', difficulty: 1, shareNonce: 'g-' + i, now: 1000 + i,
+      minerSignature: signShareClaim({ minerId: 'miner-rahim', difficulty: 1, shareNonce: 'g-' + i }, 'sim-rahim-key') });
+    if (i === 3) dropped = a.ack;
+  }
+  ghost.ledger.shares = ghost.ledger.shares.filter(e => e.ackId !== dropped.receiptId);
+  const gr = ghost.distributeRound({ roundId: 'ghost-round', rewardUnits: 90000, now: 2000 });
+  const v = verifyOmissionProof({ ack: dropped, payoutReceipt: gr.receipts[0],
+    windowShareHashes: ghost.windowShareHashes() }, ENGINE);
+  document.getElementById('ghost-log').innerHTML =
+    'Operator accepted 10 shares (signed acks #1–#10), silently dropped ack #' + dropped.seq +
+    ', paid the other 9.\n<span class="bad">👻 ' + (v.code || v.reason) + '</span>' +
+    '\nThe miner\u2019s kept ack + the receipt\u2019s Merkle root prove it offline — no watchdog, no trust.';
+  showReceipt(dropped);
+};
+document.getElementById('btn-delete-receipt').onclick = () => {
+  const log = document.getElementById('ghost-log');
+  if (pool.receipts.length < 2) { log.textContent = 'Run at least 2 payout rounds first, then try deleting one.'; return; }
+  const full = verifyReceiptChain(pool.receipts, ENGINE);
+  const holed = pool.receipts.filter((_, i) => i !== 0);
+  const v = verifyReceiptChain(holed, ENGINE);
+  log.innerHTML = 'Full chain (' + pool.receipts.length + ' receipts): ' +
+    (full.ok ? '<span class="ok">OK</span>' : full.reason) +
+    '\nOperator deletes receipt #1 and presents the rest: <span class="bad">❌ ' + v.reason + '</span>' +
+    '\nSequence + hash linkage make the hole visible to anyone holding the chain.';
+};
+document.getElementById('btn-verify').onclick = () => {
+  const box = document.getElementById('receipt-box'), log = document.getElementById('verify-log');
+  let parsed; try { parsed = JSON.parse(box.value); }
+  catch { log.innerHTML = '<span class="bad">Not valid JSON.</span>'; return; }
+  const v = verifyReceipt(parsed, ENGINE);
+  log.innerHTML = v.ok
+    ? '<span class="ok">✅ VERIFIED OFFLINE</span> receipt ' + v.receiptId.slice(0, 16) + '… kind=' + parsed.kind
+    : '<span class="bad">❌ INVALID — ' + v.reason + '</span>';
+};
+document.getElementById('btn-tamper').onclick = () => {
+  const box = document.getElementById('receipt-box');
+  try {
+    const c = JSON.parse(box.value);
+    if (c.parts) { c.parts.fee.units += c.parts.family.units; c.parts.family.units = 0; }
+    box.value = JSON.stringify(c, null, 2);
+    document.getElementById('verify-log').textContent = 'Family share zeroed into fee. Now press Verify.';
+  } catch { document.getElementById('verify-log').textContent = 'Run a payout first, then tamper.'; }
+};
+addShares(); render();
+</script>
+</body>
+</html>
